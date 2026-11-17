@@ -2,16 +2,15 @@
 declare(strict_types=1);
 
 /*
- * send_mail.php
- * 外部システムからの JSON POST を受け取り、レンタルサーバーのメール機能で送信する中継API
- * 送信元（from / from_name）は JSON で指定可能（許可ドメインのみ）
+ * send_mail (index.php)
+ * 外部システムからの JSON POST を受け取り、レンタルサーバーの mail() で送信する中継API
+ * 設定は公開領域の外にある設定ファイルから読み込む
  */
 
 // ==================== 設定ファイルの場所（絶対パスで指定） ====================
 define('CONFIG_PATH', '/home/xs261846/config/send_mail_config.php');
 // =========================================================================
 
-mb_language('uni');
 mb_internal_encoding('UTF-8');
 
 /**
@@ -42,7 +41,7 @@ function config(string $key): mixed
 }
 
 /**
- * JSONレスポンスを返して終了する
+ * JSON レスポンスを返して終了する
  */
 function respond(int $code, string $status, string $message, array $extra = []): void
 {
@@ -118,10 +117,7 @@ function validateFromAddress(mixed $value): string
     }
 
     $domain = strtolower(substr(strrchr($from, '@'), 1));
-    $allowedDomains = array_map(
-        'strtolower',
-        (array) config('allowed_from_domains')
-    );
+    $allowedDomains = array_map('strtolower', (array) config('allowed_from_domains'));
     if (!in_array($domain, $allowedDomains, true)) {
         fail(400, "'from' は許可されたドメインのみ指定できます");
     }
@@ -213,6 +209,11 @@ if (!filter_var($to, FILTER_VALIDATE_EMAIL)) {
 $subject = requireString($data, 'subject', (int) config('max_subject_chars'));
 $body    = requireString($data, 'body', (int) config('max_mail_body_chars'));
 
+// 件名に改行を含めない（ヘッダーインジェクション対策）
+if (preg_match('/[\r\n]/', $subject)) {
+    fail(400, "'subject' に不正な改行が含まれています");
+}
+
 // 本文形式（省略時は text）
 $allowedFormats = (array) config('allowed_formats');
 $format = 'text';
@@ -234,16 +235,20 @@ if (array_key_exists('from_name', $data)) {
     $mailFromName = validateFromName($data['from_name']);
 }
 
-// ヘッダインジェクション対策（改行コードの混入を拒否）
-if (preg_match('/[\r\n]/', $to . $subject)) {
-    fail(400, '宛先または件名に不正な改行が含まれています');
-}
+// ---------------------------------------------------------------------
+// 6. メール送信
+//    - 件名・送信元の表示名は MIME エンコード（UTF-8 の B エンコード）
+//    - 本文は UTF-8 のまま base64 化し、Content-Transfer-Encoding: base64 を明示
+//    - mail() の引数はヘッダーと本文をそのまま渡す（mb_send_mail は使わない）
+// ---------------------------------------------------------------------
+$encodedSubject  = mb_encode_mimeheader($subject, 'UTF-8', 'B', "\r\n");
+$encodedFromName = mb_encode_mimeheader($mailFromName, 'UTF-8', 'B', "\r\n");
+$mimeType        = ($format === 'html') ? 'text/html' : 'text/plain';
 
-// ---------------------------------------------------------------------
-// 6. メール送信（UTF-8 / base64 で文字化けを防止）
-// ---------------------------------------------------------------------
-$encodedFromName = mb_encode_mimeheader($mailFromName, 'UTF-8', 'B');
-$mimeType = ($format === 'html') ? 'text/html' : 'text/plain';
+// 本文は改行コードを CRLF に統一してから base64 化する
+$normalizedBody = str_replace(["\r\n", "\r"], "\n", $body);
+$normalizedBody = str_replace("\n", "\r\n", $normalizedBody);
+$encodedBody    = chunk_split(base64_encode($normalizedBody), 76, "\r\n");
 
 $headers = implode("\r\n", [
     'From: ' . $encodedFromName . ' <' . $mailFrom . '>',
@@ -254,9 +259,7 @@ $headers = implode("\r\n", [
     'X-Mailer: send_mail_api',
 ]);
 
-$encodedBody = chunk_split(base64_encode($body));
-
-$sent = mb_send_mail($to, $subject, $encodedBody, $headers);
+$sent = mail($to, $encodedSubject, $encodedBody, $headers);
 
 if (!$sent) {
     error_log('[send_mail] mail delivery failed (to: ' . $to . ', from: ' . $mailFrom . ', format: ' . $format . ')');
