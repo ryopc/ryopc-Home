@@ -42,7 +42,7 @@ jobs:
 
       - name: 🚀 Deploy via rsync
         run: |
-          rsync -avz --delete \
+          r sync -avz --delete \
             --filter='P /chat' \
             --filter='P /xmailinglist' \
             --filter='P /wiki' \
@@ -53,6 +53,7 @@ jobs:
             --filter='P /node_modules' \
             --filter='P /profile' \
             --filter='P /cms' \
+            --filter='P /s.ryopc.org' \
             --filter='P /next' \
             --filter='P /git' \
             --filter='P /id.ryopc.org' \

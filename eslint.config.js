@@ -16,7 +16,11 @@ export default [
     },
   },
   {
-    files: ["js/banner-offset.js", "_site/js/banner-offset.js"],
+    files: [
+      "js/banner-offset.js",
+      "_site/js/banner-offset.js",
+      "_site/js/config.js",
+    ],
     languageOptions: {
       globals: {
         ...globals.browser,
